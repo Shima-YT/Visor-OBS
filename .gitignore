@@ -1,0 +1,15 @@
+/build/
+/dist/
+/out/
+/cmake-build-*/
+CMakeUserPresets.json
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.dll
+*.lib
+/.internal/
