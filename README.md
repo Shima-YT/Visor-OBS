@@ -8,7 +8,17 @@ Optional source properties show received bitrate and frame rate, a frame time gr
 
 ## Install
 
-Use OBS Studio 33.0.3 for Windows x64. Follow [the installation guide](docs/INSTALL.md).
+These steps apply to a standard installation of OBS Studio 33.0.3 for Windows x64.
+
+1. Close OBS.
+2. Extract the release ZIP.
+3. Press **Win + R**, enter `%ProgramData%\obs-studio`, and press **Enter**. Create the `plugins` folder here if needed. Copy the extracted `visor-obs` folder into `plugins`. Check that `%ProgramData%\obs-studio\plugins\visor-obs\visor-obs.dll` exists and has a `data` folder beside it.
+4. Start OBS. In the Sources dock, select **Add Source**, then **Visor Native Video**.
+5. Connect the goggles over USB and enable **Native Video Output** in Visor.
+
+The default connection is `192.168.60.2:9100`. Open the source properties to change it or enable overlays. Close FFplay or VLC first because the feed allows one viewer at a time.
+
+To uninstall, close OBS and remove `%ProgramData%\obs-studio\plugins\visor-obs`.
 
 ## Build
 
