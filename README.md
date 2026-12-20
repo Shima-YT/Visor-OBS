@@ -24,6 +24,15 @@ To uninstall, close OBS and remove `%ProgramData%\obs-studio\plugins\visor-obs`.
 
 The build uses Visual Studio 2026, the x64 Windows SDK, the official OBS Studio 33.0.3 source and runtime, and the OBS dependency bundle pinned by that release. Build configuration is maintained in `CMakeLists.txt`.
 
+The release ZIP includes the plugin source in `source`. From that directory or the repository root, run these commands in PowerShell with CMake 3.30 or newer and a generator that supports your Visual Studio installation. Adjust the paths to the OBS source tree, x64 import library for `obs.dll`, and extracted OBS dependencies.
+
+```powershell
+cmake -S . -B build/plugin -A x64 -DOBS_SOURCE_DIR=C:/sdk/obs-studio-33.0.3 -DOBS_IMPORT_LIBRARY=C:/sdk/obs.lib -DOBS_DEPS_DIR=C:/sdk/obs-deps
+cmake --build build/plugin --config Release
+```
+
+The ZIP appears in `dist`. The optional Goggles 3 network script is included only when present beside `CMakeLists.txt`. It runs as administrator, replaces IPv4 addresses on the selected RNDIS adapter, sets the network to Private and adds a firewall rule. Check which adapter is connected before running it.
+
 ## License
 
 The project is licensed under GPL-3.0-only. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

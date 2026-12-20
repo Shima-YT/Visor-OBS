@@ -57,6 +57,20 @@ install(TARGETS visor-obs
 )
 install(DIRECTORY data/locale DESTINATION visor-obs/data)
 
+install(FILES README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
+install(FILES "goggles 3 network setup.cmd" DESTINATION . OPTIONAL)
+install(FILES CMakeLists.txt README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION source)
+install(DIRECTORY src data DESTINATION source)
+install(FILES .internal/LICENSING.md DESTINATION source/.internal)
 
+set(CPACK_GENERATOR ZIP)
+set(CPACK_PACKAGE_FILE_NAME "Visor-Native-Video-OBS-33.0.3-win-x64")
+set(CPACK_PACKAGE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+include(CPack)
 
-
+add_custom_target(release_zip ALL
+    COMMAND "${CMAKE_CPACK_COMMAND}" --config "${CMAKE_CURRENT_BINARY_DIR}/CPackConfig.cmake" -C "$<CONFIG>"
+    DEPENDS visor-obs
+    VERBATIM
+)
