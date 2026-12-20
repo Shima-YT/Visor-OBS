@@ -1,5 +1,7 @@
 # Visor Native Video for OBS Studio
 
+**[Download the latest Windows x64 ZIP](https://github.com/Shima-YT/Visor-OBS/releases/latest/download/Visor-Native-Video-OBS-33.0.3-win-x64.zip)** · [Release notes](https://github.com/Shima-YT/Visor-OBS/releases/latest)
+
 Visor Native Video is a Windows x64 OBS Studio source for the raw H.264 and H.265 video feed from Visor Native Video Output. It connects over TCP to the goggles, using `192.168.60.2:9100` by default.
 
 The source decodes video on a background thread. It reconnects automatically, clears stale video, and displays black input transparently so lower scene layers remain visible. OBS provides the usual source transforms, position, scale, rotation, and crop.
@@ -20,6 +22,19 @@ The default connection is `192.168.60.2:9100`. Open the source properties to cha
 
 To uninstall, close OBS and remove `%ProgramData%\obs-studio\plugins\visor-obs`.
 
+## Goggles 3 USB network setup (optional)
+
+If OBS already receives video, skip this step. If your Goggles 3 are connected over USB but OBS cannot reach them, use the setup script included in the ZIP.
+
+> **Before running the script**, disconnect other USB network devices, including phones using USB tethering. The script automatically selects a Remote NDIS (RNDIS) adapter and can remove its existing IPv4 addresses without asking. It does not verify that the adapter belongs to DJI.
+
+1. Power on the Goggles 3 and connect them to the PC with a USB data cable. Confirm that a Remote NDIS adapter appears in Windows Device Manager under **Network adapters** when you connect the goggles.
+2. Open the extracted ZIP folder. Double-click `goggles 3 network setup.cmd` beside the `visor-obs` folder and approve the Windows administrator prompt.
+3. Check the printed network configuration. The script assigns `192.168.60.1/24` to the PC adapter, attempts to set its network profile to **Private**, and adds an outbound firewall rule for TCP port `9100` on `192.168.60.2` if missing.
+4. Enable **Native Video Output** in Visor and check the OBS source at `192.168.60.2:9100`. Video can work even if the ping test times out.
+
+If the script reports no adapter, check the USB cable and RNDIS driver. If it cannot choose between multiple adapters, disconnect other RNDIS devices and try again.
+
 ## Build
 
 The build uses Visual Studio 2026, the x64 Windows SDK, the official OBS Studio 33.0.3 source and runtime, and the OBS dependency bundle pinned by that release. Build configuration is maintained in `CMakeLists.txt`.
@@ -31,7 +46,7 @@ cmake -S . -B build/plugin -A x64 -DOBS_SOURCE_DIR=C:/sdk/obs-studio-33.0.3 -DOB
 cmake --build build/plugin --config Release
 ```
 
-The ZIP appears in `dist`. The optional Goggles 3 network script is included only when present beside `CMakeLists.txt`. It runs as administrator, replaces IPv4 addresses on the selected RNDIS adapter, sets the network to Private and adds a firewall rule. Check which adapter is connected before running it.
+The ZIP appears in `dist`. The optional Goggles 3 network script is included only when present beside `CMakeLists.txt`.
 
 ## License
 
