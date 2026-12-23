@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include <obs-module.h>
 #include "overlays.h"
 #include <util/platform.h>
@@ -11,6 +21,8 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -18,6 +30,36 @@ extern "C" {
 #include <memory>
 
 namespace {
+#ifdef _WIN32
+using PollFd = WSAPOLLFD;
+constexpr short kPollRead = POLLRDNORM, kPollWrite = POLLWRNORM;
+inline int poll_socket(PollFd *fds, int count, int ms) { return WSAPoll(fds, count, ms); }
+inline bool net_start() { WSADATA data{}; return WSAStartup(MAKEWORD(2, 2), &data) == 0; }
+inline void net_stop() { WSACleanup(); }
+inline bool set_nonblocking(SOCKET s) { u_long mode = 1; return ioctlsocket(s, FIONBIO, &mode) == 0; }
+inline void close_socket(SOCKET s) { closesocket(s); }
+inline bool connect_in_progress() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+inline bool recv_would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+inline bool parse_ipv4(const char *text, in_addr *out) { return InetPtonA(AF_INET, text, out) == 1; }
+#else
+using SOCKET = int;
+constexpr SOCKET INVALID_SOCKET = -1;
+using PollFd = pollfd;
+constexpr short kPollRead = POLLIN, kPollWrite = POLLOUT;
+inline int poll_socket(PollFd *fds, int count, int ms) { return poll(fds, count, ms); }
+inline bool net_start() { return true; }
+inline void net_stop() {}
+inline bool set_nonblocking(SOCKET s)
+{
+	const int flags = fcntl(s, F_GETFL, 0);
+	return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+inline void close_socket(SOCKET s) { close(s); }
+inline bool connect_in_progress() { return errno == EINPROGRESS; }
+inline bool recv_would_block() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR; }
+inline bool parse_ipv4(const char *text, in_addr *out) { return inet_pton(AF_INET, text, out) == 1; }
+#endif
+
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 struct Decoder {
@@ -143,8 +185,7 @@ struct Source {
 	}
 	void run(std::stop_token stop)
 	{
-		WSADATA winsock{};
-		if (WSAStartup(MAKEWORD(2, 2), &winsock)) return;
+		if (!net_start()) return;
 		OverlayPainter painter;
 		while (!stop.stop_requested()) {
 			show_empty(painter, false);
@@ -163,39 +204,42 @@ struct Source {
 			};
 			sockaddr_in endpoint{};
 			endpoint.sin_family = AF_INET;
-			endpoint.sin_port = htons(static_cast<u_short>(service));
-			if (InetPtonA(AF_INET, address.c_str(), &endpoint.sin_addr) == 1) {
+			endpoint.sin_port = htons(static_cast<uint16_t>(service));
+			if (parse_ipv4(address.c_str(), &endpoint.sin_addr)) {
 				SOCKET socket_fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 				if (socket_fd != INVALID_SOCKET) {
 					const int receive_buffer = 4 * 1024 * 1024;
 					setsockopt(socket_fd, SOL_SOCKET, SO_RCVBUF,
 						reinterpret_cast<const char *>(&receive_buffer), sizeof(receive_buffer));
-					u_long nonblocking = 1;
-					if (ioctlsocket(socket_fd, FIONBIO, &nonblocking) == 0) {
+#ifdef SO_NOSIGPIPE
+					const int no_sigpipe = 1;
+					setsockopt(socket_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+#endif
+					if (set_nonblocking(socket_fd)) {
 						int result = connect(socket_fd, reinterpret_cast<sockaddr *>(&endpoint),
 							sizeof(endpoint));
-						if (result == 0 || WSAGetLastError() == WSAEWOULDBLOCK) {
+						if (result == 0 || connect_in_progress()) {
 							const auto deadline = Clock::now() + 2s;
-							WSAPOLLFD ready{socket_fd, POLLWRNORM, 0};
+							PollFd ready{socket_fd, kPollWrite, 0};
 							while (result != 0 && active() && Clock::now() < deadline) {
-								if (WSAPoll(&ready, 1, 50) <= 0) continue;
+								if (poll_socket(&ready, 1, 50) <= 0) continue;
 								int error = 0;
-								int size = sizeof(error);
+								socklen_t size = sizeof(error);
 								if (getsockopt(socket_fd, SOL_SOCKET, SO_ERROR,
 									reinterpret_cast<char *>(&error), &size) == 0 && !error &&
-								    (ready.revents & POLLWRNORM)) result = 0;
+								    (ready.revents & kPollWrite)) result = 0;
 								break;
 							}
 							if (result == 0) receive(socket_fd, active, painter);
 						}
 					}
-					closesocket(socket_fd);
+					close_socket(socket_fd);
 				}
 			}
 			show_empty(painter, false);
 			for (int i = 0; i < 10 && active(); ++i) std::this_thread::sleep_for(50ms);
 		}
-		WSACleanup();
+		net_stop();
 	}
 
 	template<class Active>
@@ -226,13 +270,13 @@ struct Source {
 				next_empty_update = now + 200ms;
 			}
 			if (now - last_data >= 3s) { blog(LOG_DEBUG, "[visor-obs] TCP receive timed out"); break; }
-			WSAPOLLFD ready{fd, POLLRDNORM, 0};
-			const int polled = WSAPoll(&ready, 1, 50);
+			PollFd ready{fd, kPollRead, 0};
+			const int polled = poll_socket(&ready, 1, 50);
 			if (polled < 0) break;
 			if (!polled) continue;
 			int count = recv(fd, reinterpret_cast<char *>(buffer.data()), 65536, 0);
 			if (count <= 0) {
-				if (count < 0 && WSAGetLastError() == WSAEWOULDBLOCK) continue;
+				if (count < 0 && recv_would_block()) continue;
 				break;
 			}
 			last_data = Clock::now();

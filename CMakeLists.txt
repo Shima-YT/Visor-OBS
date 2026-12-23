@@ -1,14 +1,16 @@
 cmake_minimum_required(VERSION 3.30)
+# OBS 33 runs on macOS 13 and newer. Ignored on Windows.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Oldest supported macOS version")
 project(visor-obs VERSION 0.1.0 LANGUAGES C CXX)
 
-if(NOT WIN32)
-    message(FATAL_ERROR "VISOR Native Video currently targets Windows.")
+if(NOT WIN32 AND NOT APPLE)
+    message(FATAL_ERROR "VISOR Native Video currently targets Windows and macOS.")
 endif()
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VISOR Native Video currently targets 64-bit OBS Studio.")
 endif()
-if(CMAKE_GENERATOR_PLATFORM MATCHES "ARM64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-    message(FATAL_ERROR "The initial package layout targets Windows x64, not ARM64.")
+if(WIN32 AND (CMAKE_GENERATOR_PLATFORM MATCHES "ARM64" OR CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64"))
+    message(FATAL_ERROR "The Windows package layout targets x64, not ARM64.")
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -21,6 +23,11 @@ set(OBS_SOURCE_DIR "" CACHE PATH "OBS 33.0.3 source tree")
 set(OBS_IMPORT_LIBRARY "" CACHE FILEPATH "Import library for the official OBS 33.0.3 obs.dll")
 set(OBS_DEPS_DIR "" CACHE PATH "OBS 2026-10-23 Windows x64 dependency bundle")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/obsconfig.h" "#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n")
+
+if(APPLE)
+    include(cmake/macos.cmake)
+    return()
+endif()
 
 add_library(visor-obs MODULE
     src/plugin-main.cpp
@@ -59,8 +66,8 @@ install(DIRECTORY data/locale DESTINATION visor-obs/data)
 
 install(FILES README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
 install(FILES "goggles 3 network setup.cmd" DESTINATION . OPTIONAL)
-install(FILES CMakeLists.txt README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION source)
-install(DIRECTORY src data DESTINATION source)
+install(FILES CMakeLists.txt INSTALL-macOS.md README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION source)
+install(DIRECTORY src data cmake DESTINATION source)
 install(FILES .internal/LICENSING.md DESTINATION source/.internal)
 
 set(CPACK_GENERATOR ZIP)

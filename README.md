@@ -2,13 +2,13 @@
 
 **[Download the latest Windows x64 ZIP](https://github.com/Shima-YT/Visor-OBS/releases/latest/download/Visor-Native-Video-OBS-33.0.3-win-x64.zip)** · [Release notes](https://github.com/Shima-YT/Visor-OBS/releases/latest)
 
-Visor Native Video is a Windows x64 OBS Studio source for the raw H.264 and H.265 video feed from Visor Native Video Output. It connects over TCP to the goggles, using `192.168.60.2:9100` by default.
+Visor Native Video is an OBS Studio source for the raw H.264 and H.265 video feed from Visor Native Video Output. It runs on Windows x64 and, built from source, on Macs with Apple Silicon. It connects over TCP to the goggles, using `192.168.60.2:9100` by default.
 
 The source decodes video on a background thread. It reconnects automatically, clears stale video, and displays black input transparently so lower scene layers remain visible. OBS provides the usual source transforms, position, scale, rotation, and crop.
 
 Optional source properties show received bitrate and frame rate, a frame time graph, and a connection indicator. Each overlay can be enabled, pinned to a corner, positioned, scaled, and shown with or without a background.
 
-## Install
+## Install on Windows
 
 These steps apply to a standard installation of OBS Studio 33.0.3 for Windows x64.
 
@@ -22,7 +22,11 @@ The default connection is `192.168.60.2:9100`. Open the source properties to cha
 
 To uninstall, close OBS and remove `%ProgramData%\obs-studio\plugins\visor-obs`.
 
-## Goggles 3 USB network setup (optional)
+## Install on macOS
+
+macOS support is new and has no prebuilt package yet. See [INSTALL-macOS.md](INSTALL-macOS.md) to build and install it. macOS has no built-in driver for the goggles' USB network, so a separate USB network (RNDIS) bridge is also required.
+
+## Goggles 3 USB network setup on Windows (optional)
 
 If OBS already receives video, skip this step. If your Goggles 3 are connected over USB but OBS cannot reach them, use the setup script included in the ZIP.
 
@@ -35,9 +39,9 @@ If OBS already receives video, skip this step. If your Goggles 3 are connected o
 
 If the script reports no adapter, check the USB cable and RNDIS driver. If it cannot choose between multiple adapters, disconnect other RNDIS devices and try again.
 
-## Build
+## Build on Windows
 
-The build uses Visual Studio 2026, the x64 Windows SDK, the official OBS Studio 33.0.3 source and runtime, and the OBS dependency bundle pinned by that release. Build configuration is maintained in `CMakeLists.txt`.
+For macOS, see [INSTALL-macOS.md](INSTALL-macOS.md#build). The Windows build uses Visual Studio 2026, the x64 Windows SDK, the official OBS Studio 33.0.3 source and runtime, and the OBS dependency bundle pinned by that release. Build configuration is maintained in `CMakeLists.txt`.
 
 The release ZIP includes the plugin source in `source`. From that directory or the repository root, run these commands in PowerShell with CMake 3.30 or newer and a generator that supports your Visual Studio installation. Adjust the paths to the OBS source tree, x64 import library for `obs.dll`, and extracted OBS dependencies.
 

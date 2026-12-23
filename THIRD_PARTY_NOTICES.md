@@ -13,9 +13,15 @@ The plugin dynamically uses `avcodec`, `avutil`, and `swscale` libraries supplie
 https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz
 https://github.com/obsproject/obs-deps/tree/2026-10-23
 
+## SIMDe (macOS build only)
+
+On Apple Silicon the libobs headers include SIMDe, a header-only library licensed under MIT. Parts of it may be compiled into the plugin.
+
+https://github.com/simd-everywhere/simde
+
 ## Platform APIs
 
-The plugin calls the Windows Winsock and GDI+ APIs. It does not bundle Windows system components.
+On Windows the plugin calls the Winsock and GDI+ APIs. On macOS it calls the system socket, CoreFoundation, CoreGraphics, and CoreText APIs. It does not bundle operating system components.
 
 ## VISOR feed
 
