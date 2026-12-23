@@ -28,7 +28,7 @@ target_include_directories(visor-obs PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(visor-obs SYSTEM PRIVATE "${OBS_SOURCE_DIR}/libobs"
     "${FFMPEG_INCLUDE_DIR}" "${SIMDE_INCLUDE_DIR}")
 target_link_libraries(visor-obs PRIVATE
-    "-framework CoreFoundation" "-framework CoreGraphics" "-framework CoreText")
+    "-framework CoreFoundation" "-framework CoreGraphics" "-framework CoreText" objc)
 target_link_options(visor-obs PRIVATE -Wl,-undefined,dynamic_lookup)
 target_compile_definitions(visor-obs PRIVATE VISOR_OBS_VERSION="${PROJECT_VERSION}")
 target_compile_options(visor-obs PRIVATE -Wall -Wextra -Wpedantic

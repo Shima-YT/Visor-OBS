@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdio>
 #include <deque>
+#include <string>
 #include <vector>
 
 struct OverlayPosition {
@@ -155,20 +156,42 @@ public:
 #endif // _WIN32
 
 #ifndef _WIN32
-// CoreGraphics/CoreText painter. Draws into a premultiplied BGRA surface with a
+// CoreGraphics/CoreText painter. Draws into premultiplied BGRA surfaces with a
 // top-left origin, matching the layout of the Windows GDI+ painter.
-class OverlayPainter {
-	std::vector<uint8_t> surface;
+extern "C" void *objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void *);
 
-	static void label(CGContextRef ctx, const char *text, float x, float y, float size)
+class OverlayPainter {
+	// The worker is a plain thread, so nothing else drains the objects that
+	// the system frameworks autorelease while drawing.
+	struct AutoreleasePool {
+		void *pool = objc_autoreleasePoolPush();
+		~AutoreleasePool() { objc_autoreleasePoolPop(pool); }
+	};
+	// Text is by far the slowest part, so an overlay is only redrawn when
+	// something visible in it changes.
+	struct Layer {
+		std::vector<uint8_t> surface;
+		std::string text;
+		int width = 0, height = 0, scale = 0;
+		bool background = false, connected = false;
+	};
+	std::array<Layer, 3> layers;
+	CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+
+	void color(CGContextRef ctx, int r, int g, int b, bool stroke = false)
+	{
+		const CGFloat c[] = {r / 255., g / 255., b / 255., 1.};
+		CGColorRef value = CGColorCreate(rgb, c);
+		if (stroke) CGContextSetStrokeColorWithColor(ctx, value);
+		else CGContextSetFillColorWithColor(ctx, value);
+		CGColorRelease(value);
+	}
+
+	void label(CGContextRef ctx, const char *text, float x, float y, float size)
 	{
 		CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, nullptr);
 		CFStringRef string = CFStringCreateWithCString(nullptr, text, kCFStringEncodingUTF8);
-		const CGFloat fill[] = {235 / 255., 242 / 255., 250 / 255., 1.};
-		CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-		CGColorRef fillColor = CGColorCreate(rgb, fill);
-		const CGFloat black[] = {0, 0, 0, 1};
-		CGColorRef strokeColor = CGColorCreate(rgb, black);
 		const void *keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
 		const void *values[] = {font, kCFBooleanTrue};
 		CFDictionaryRef attributes = CFDictionaryCreate(nullptr, keys, values, 2,
@@ -178,37 +201,55 @@ class OverlayPainter {
 		CGContextSaveGState(ctx);
 		// The context is flipped (top-left origin); flip text back upright.
 		CGContextSetTextMatrix(ctx, CGAffineTransformMake(1, 0, 0, -1, 0, 0));
-		CGContextSetTextPosition(ctx, x, y + CTFontGetAscent(font));
 		CGContextSetLineWidth(ctx, 2.0);
 		CGContextSetLineJoin(ctx, kCGLineJoinRound);
-		CGContextSetFillColorWithColor(ctx, fillColor);
-		CGContextSetStrokeColorWithColor(ctx, strokeColor);
-		CGContextSetTextDrawingMode(ctx, kCGTextStroke);
-		CTLineDraw(line, ctx);
-		CGContextSetTextPosition(ctx, x, y + CTFontGetAscent(font));
-		CGContextSetTextDrawingMode(ctx, kCGTextFill);
-		CTLineDraw(line, ctx);
+		color(ctx, 235, 242, 250);
+		color(ctx, 0, 0, 0, true);
+		for (const auto mode : {kCGTextStroke, kCGTextFill}) {
+			CGContextSetTextPosition(ctx, x, y + CTFontGetAscent(font));
+			CGContextSetTextDrawingMode(ctx, mode);
+			CTLineDraw(line, ctx);
+		}
 		CGContextRestoreGState(ctx);
-		CFRelease(line); CFRelease(attributed); CFRelease(attributes);
-		CGColorRelease(strokeColor); CGColorRelease(fillColor); CGColorSpaceRelease(rgb);
-		CFRelease(string); CFRelease(font);
+		CFRelease(line);
+		CFRelease(attributed);
+		CFRelease(attributes);
+		CFRelease(string);
+		CFRelease(font);
 	}
 
-	static void color(CGContextRef ctx, int r, int g, int b, bool stroke = false)
+	void graph(CGContextRef ctx, int w, int h, float scale, const std::deque<double> &times)
 	{
-		const CGFloat c[] = {r / 255., g / 255., b / 255., 1.};
-		CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-		CGColorRef value = CGColorCreate(rgb, c);
-		if (stroke) CGContextSetStrokeColorWithColor(ctx, value);
-		else CGContextSetFillColorWithColor(ctx, value);
-		CGColorRelease(value);
-		CGColorSpaceRelease(rgb);
+		std::array<CGPoint, 60> points{};
+		size_t count = 0;
+		for (double ms : times) {
+			if (count == points.size()) break;
+			const float gx = 5.0f + count * (w - 10.0f) / 59.0f;
+			const float gy = h - 4.0f - static_cast<float>(std::clamp(ms / 100., 0., 1.) * (h - 23));
+			points[count++] = CGPointMake(gx * scale, gy * scale);
+		}
+		CGContextSetLineJoin(ctx, kCGLineJoinRound);
+		CGContextSetLineCap(ctx, kCGLineCapRound);
+		for (const bool outline : {true, false}) {
+			if (outline) color(ctx, 0, 0, 0, true);
+			else color(ctx, 102, 211, 255, true);
+			CGContextSetLineWidth(ctx, outline ? 2.0f + scale : scale);
+			CGContextBeginPath(ctx);
+			CGContextAddLines(ctx, points.data(), count);
+			CGContextStrokePath(ctx);
+		}
 	}
 
 public:
+	OverlayPainter() = default;
+	OverlayPainter(const OverlayPainter &) = delete;
+	OverlayPainter &operator=(const OverlayPainter &) = delete;
+	~OverlayPainter() { CGColorSpaceRelease(rgb); }
+
 	void draw(uint8_t *pixels, int width, int height, const OverlaySettings &settings,
 		  bool connected, double bitrate, double fps, const std::deque<double> &times)
 	{
+		const AutoreleasePool pool;
 		for (int i = 0; i < 3; ++i) {
 			const auto &position = settings[i];
 			if (!position.enabled || (!connected && i != 2)) continue;
@@ -222,58 +263,52 @@ public:
 			const int x = (position.corner & 1) ? width - dw - inset_x : inset_x;
 			const int y = (position.corner & 2) ? height - dh - inset_y : inset_y;
 
-			surface.assign(static_cast<size_t>(dw) * dh * 4, 0);
-			CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-			CGContextRef ctx = CGBitmapContextCreate(surface.data(), dw, dh, 8, dw * 4, space,
-				static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst) | static_cast<uint32_t>(kCGBitmapByteOrder32Little));
-			CGColorSpaceRelease(space);
-			if (!ctx) continue;
-			CGContextTranslateCTM(ctx, 0, dh);
-			CGContextScaleCTM(ctx, 1, -1); // top-left origin
-			CGContextSetAllowsAntialiasing(ctx, true);
-			CGContextSetShouldSmoothFonts(ctx, false);
-			if (position.background) {
-				color(ctx, 21, 27, 36);
-				CGContextFillRect(ctx, CGRectMake(0, 0, dw, dh));
-			}
 			char text[64]{};
-			if (i == 0) {
-				std::snprintf(text, sizeof text, "%.1f FPS   %.2f Mbps", fps, bitrate);
-				label(ctx, text, 6 * scale, 4 * scale, 12 * scale);
-			} else if (i == 1) {
-				std::snprintf(text, sizeof text, "Frame time  %.1f ms", times.empty() ? 0.0 : times.back());
-				label(ctx, text, 6 * scale, 2 * scale, 12 * scale);
-				if (times.size() >= 2) {
-					std::array<CGPoint, 60> points{};
-					int sample = 0;
-					for (double ms : times) {
-						const float gx = 5.0f + sample * (w - 10.0f) / 59.0f;
-						const float gy = h - 4.0f - static_cast<float>(
-							std::clamp(ms / 100., 0., 1.) * (h - 23));
-						points[sample++] = CGPointMake(gx * scale, gy * scale);
-					}
-					CGContextSetLineJoin(ctx, kCGLineJoinRound);
-					CGContextSetLineCap(ctx, kCGLineCapRound);
-					for (int pass = 0; pass < 2; ++pass) {
-						if (pass == 0) { color(ctx, 0, 0, 0, true); CGContextSetLineWidth(ctx, 2.0f + scale); }
-						else { color(ctx, 102, 211, 255, true); CGContextSetLineWidth(ctx, scale); }
-						CGContextBeginPath(ctx);
-						CGContextAddLines(ctx, points.data(), sample);
-						CGContextStrokePath(ctx);
-					}
+			if (i == 0) std::snprintf(text, sizeof text, "%.1f FPS   %.2f Mbps", fps, bitrate);
+			else if (i == 1) std::snprintf(text, sizeof text, "Frame time  %.1f ms", times.empty() ? 0.0 : times.back());
+
+			Layer &layer = layers[i];
+			const bool unchanged = i != 1 && !layer.surface.empty() && layer.text == text &&
+				layer.width == dw && layer.height == dh && layer.scale == position.scale &&
+				layer.background == position.background && layer.connected == connected;
+			if (!unchanged) {
+				layer.surface.assign(static_cast<size_t>(dw) * dh * 4, 0);
+				CGContextRef ctx = CGBitmapContextCreate(layer.surface.data(), dw, dh, 8, dw * 4, rgb,
+					static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst) | static_cast<uint32_t>(kCGBitmapByteOrder32Little));
+				if (!ctx) {
+					layer.surface.clear();
+					continue;
 				}
-			} else {
-				const float diameter = 11 * scale;
-				const float left = 7 * scale;
-				const float top = 7 * scale;
-				color(ctx, 0, 0, 0);
-				CGContextFillEllipseInRect(ctx, CGRectMake(left - 1, top - 1, diameter + 2, diameter + 2));
-				if (connected) color(ctx, 45, 216, 113); else color(ctx, 255, 79, 86);
-				CGContextFillEllipseInRect(ctx, CGRectMake(left, top, diameter, diameter));
+				CGContextTranslateCTM(ctx, 0, dh);
+				CGContextScaleCTM(ctx, 1, -1); // top-left origin
+				CGContextSetShouldSmoothFonts(ctx, false);
+				if (position.background) {
+					color(ctx, 21, 27, 36);
+					CGContextFillRect(ctx, CGRectMake(0, 0, dw, dh));
+				}
+				if (i == 0) {
+					label(ctx, text, 6 * scale, 4 * scale, 12 * scale);
+				} else if (i == 1) {
+					label(ctx, text, 6 * scale, 2 * scale, 12 * scale);
+					if (times.size() >= 2) graph(ctx, w, h, scale, times);
+				} else {
+					const float diameter = 11 * scale;
+					const float inset = 7 * scale;
+					color(ctx, 0, 0, 0);
+					CGContextFillEllipseInRect(ctx, CGRectMake(inset - 1, inset - 1, diameter + 2, diameter + 2));
+					if (connected) color(ctx, 45, 216, 113);
+					else color(ctx, 255, 79, 86);
+					CGContextFillEllipseInRect(ctx, CGRectMake(inset, inset, diameter, diameter));
+				}
+				CGContextRelease(ctx);
+				layer.text = text;
+				layer.width = dw;
+				layer.height = dh;
+				layer.scale = position.scale;
+				layer.background = position.background;
+				layer.connected = connected;
 			}
-			CGContextFlush(ctx);
-			CGContextRelease(ctx);
-			blend_overlay(pixels, width, surface.data(), x, y, dw, dh);
+			blend_overlay(pixels, width, layer.surface.data(), x, y, dw, dh);
 		}
 	}
 };

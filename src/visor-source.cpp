@@ -41,12 +41,18 @@ inline void close_socket(SOCKET s) { closesocket(s); }
 inline bool connect_in_progress() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 inline bool recv_would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 inline bool parse_ipv4(const char *text, in_addr *out) { return InetPtonA(AF_INET, text, out) == 1; }
+constexpr int kHevcThreads = 4;
 #else
 using SOCKET = int;
 constexpr SOCKET INVALID_SOCKET = -1;
 using PollFd = pollfd;
 constexpr short kPollRead = POLLIN, kPollWrite = POLLOUT;
-inline int poll_socket(PollFd *fds, int count, int ms) { return poll(fds, count, ms); }
+// A signal is not a socket error: report it as "nothing ready yet".
+inline int poll_socket(PollFd *fds, int count, int ms)
+{
+	const int ready = poll(fds, count, ms);
+	return ready < 0 && errno == EINTR ? 0 : ready;
+}
 inline bool net_start() { return true; }
 inline void net_stop() {}
 inline bool set_nonblocking(SOCKET s)
@@ -58,6 +64,9 @@ inline void close_socket(SOCKET s) { close(s); }
 inline bool connect_in_progress() { return errno == EINPROGRESS; }
 inline bool recv_would_block() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR; }
 inline bool parse_ipv4(const char *text, in_addr *out) { return inet_pton(AF_INET, text, out) == 1; }
+// Each extra frame thread holds back one more picture. On Apple Silicon two
+// threads decode 10-bit 1440x1080 at 60 Mbps faster than 120 fps.
+constexpr int kHevcThreads = 2;
 #endif
 
 using namespace std::chrono_literals;
@@ -87,7 +96,7 @@ struct Decoder {
 		if (!parser || !codec) return false;
 		// Armed HEVC can reach 100 fps. Frame threading keeps decoding ahead
 		// of the TCP stream, even when parallel slice decoding is unavailable.
-		codec->thread_count = id == AV_CODEC_ID_HEVC ? 4 : 1;
+		codec->thread_count = id == AV_CODEC_ID_HEVC ? kHevcThreads : 1;
 		codec->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
 		if (id == AV_CODEC_ID_HEVC)
 			codec->err_recognition |= AV_EF_IGNORE_ERR;
