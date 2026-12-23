@@ -24,6 +24,7 @@ extern "C" {
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -68,8 +69,13 @@ struct Decoder {
 	AVFrame *frame = av_frame_alloc();
 	AVFrame *latest = av_frame_alloc();
 	SwsContext *scale = nullptr;
+	AVColorSpace color_space = AVCOL_SPC_UNSPECIFIED;
+	AVColorRange color_range = AVCOL_RANGE_UNSPECIFIED;
 	std::vector<uint8_t> pixels;
-	int width = 0, height = 0;
+	int width = 0, height = 0, pixel_format = AV_PIX_FMT_NONE;
+	Decoder() = default;
+	Decoder(const Decoder &) = delete;
+	Decoder &operator=(const Decoder &) = delete;
 	~Decoder()
 	{
 		if (parser) av_parser_close(parser);
@@ -99,10 +105,21 @@ struct Decoder {
 	{
 		if (latest->width <= 0 || latest->height <= 0 ||
 		    latest->width > 4096 || latest->height > 2160) return false;
+		SwsContext *const previous = scale;
 		scale = sws_getCachedContext(scale, latest->width, latest->height,
 			static_cast<AVPixelFormat>(latest->format), latest->width, latest->height,
 			AV_PIX_FMT_BGRA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
 		if (!scale) return false;
+		// swscale assumes BT.601 unless told otherwise. The goggles send BT.709.
+		if (scale != previous || width != latest->width || height != latest->height ||
+		    pixel_format != latest->format || color_space != latest->colorspace || color_range != latest->color_range) {
+			pixel_format = latest->format;
+			color_space = latest->colorspace;
+			color_range = latest->color_range;
+			const int matrix = color_space == AVCOL_SPC_UNSPECIFIED ? SWS_CS_ITU709 : color_space;
+			sws_setColorspaceDetails(scale, sws_getCoefficients(matrix), color_range == AVCOL_RANGE_JPEG,
+				sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+		}
 		width = latest->width;
 		height = latest->height;
 		const int stride = width * 4;
@@ -113,6 +130,19 @@ struct Decoder {
 			output, strides) == latest->height;
 	}
 };
+
+// Finds the first parameter set that identifies the codec. These header bytes
+// are not used by the other codec, and a start code cannot occur inside a NAL.
+AVCodecID find_codec(const uint8_t *data, size_t size, size_t &start)
+{
+	for (start = 0; start + 5 <= size; ++start) {
+		if (data[start] || data[start + 1] || data[start + 2] != 1) continue;
+		const uint8_t header = data[start + 3];
+		if (header == 0x67 || header == 0x47 || header == 0x27) return AV_CODEC_ID_H264;
+		if ((header == 0x40 || header == 0x42) && data[start + 4] == 1) return AV_CODEC_ID_HEVC;
+	}
+	return AV_CODEC_ID_NONE;
+}
 
 constexpr const char *overlay_keys[][6] = {
 	{"stats", "stats_x", "stats_y", "stats_corner", "stats_scale", "stats_background"},
@@ -248,7 +278,8 @@ struct Source {
 		std::array<uint8_t, 65536 + AV_INPUT_BUFFER_PADDING_SIZE> buffer{};
 		std::vector<uint8_t> probe;
 		size_t pending = 0;
-		Decoder decoder;
+		std::optional<Decoder> active_decoder(std::in_place);
+		std::vector<uint8_t> recent;
 		auto last_frame = Clock::now();
 		auto last_data = last_frame;
 		bool visible = false;
@@ -283,19 +314,28 @@ struct Source {
 			bytes += count;
 			std::fill_n(buffer.data() + count, AV_INPUT_BUFFER_PADDING_SIZE, uint8_t{0});
 			const uint8_t *input = buffer.data();
+			// The goggles can change codec without closing the connection.
+			if (active_decoder->codec) {
+				recent.insert(recent.end(), input, input + count);
+				size_t start = 0;
+				const AVCodecID found = find_codec(recent.data(), recent.size(), start);
+				if (found != AV_CODEC_ID_NONE && found != active_decoder->codec->codec_id) {
+					blog(LOG_INFO, "[visor-obs] Stream codec changed");
+					active_decoder.emplace();
+					probe.assign(recent.begin() + start, recent.end());
+					recent.clear();
+					count = 0;
+					pending = 0;
+				} else {
+					// Keep enough to recognise a header split across two reads.
+					recent.erase(recent.begin(), recent.end() - std::min<size_t>(recent.size(), 4));
+				}
+			}
+			Decoder &decoder = *active_decoder;
 			if (!decoder.codec) {
 				probe.insert(probe.end(), input, input + count);
-				AVCodecID id = AV_CODEC_ID_NONE;
 				size_t start = 0;
-				for (; start + 5 <= probe.size(); ++start) {
-					if (probe[start] || probe[start + 1] || probe[start + 2] != 1) continue;
-					const uint8_t header = probe[start + 3];
-					if (header == 0x67 || header == 0x47 || header == 0x27)
-						id = AV_CODEC_ID_H264;
-					if ((header == 0x40 || header == 0x42) && probe[start + 4] == 1)
-						id = AV_CODEC_ID_HEVC;
-					if (id != AV_CODEC_ID_NONE) break;
-				}
+				const AVCodecID id = find_codec(probe.data(), probe.size(), start);
 				if (id == AV_CODEC_ID_NONE) {
 					// A late join can be megabytes away from the next parameter sets.
 					// Keep only the start code/header overlap while waiting for them.
