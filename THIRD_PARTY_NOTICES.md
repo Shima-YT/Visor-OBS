@@ -19,9 +19,15 @@ On Apple Silicon the libobs headers include SIMDe, a header-only library license
 
 https://github.com/simd-everywhere/simde
 
+## libusb (macOS build only)
+
+The USB network bridge, `visor-usb-bridge`, is statically linked with libusb, which is licensed under LGPL-2.1-or-later. The license text is in `libusb-LICENSE.txt` in the macOS package. The bridge source and build files are included, so it can be rebuilt with another version of libusb.
+
+https://github.com/libusb/libusb
+
 ## Platform APIs
 
-On Windows the plugin calls the Winsock and GDI+ APIs. On macOS it calls the system socket, CoreFoundation, CoreGraphics, and CoreText APIs. It does not bundle operating system components.
+On Windows the plugin calls the Winsock and GDI+ APIs. On macOS it calls the system socket, CoreFoundation, CoreGraphics, and CoreText APIs, and the bridge also uses IOKit and Security. It does not bundle operating system components.
 
 ## VISOR feed
 

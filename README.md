@@ -24,7 +24,7 @@ To uninstall, close OBS and remove `%ProgramData%\obs-studio\plugins\visor-obs`.
 
 ## Install on macOS
 
-macOS support is new and has no prebuilt package yet. See [INSTALL-macOS.md](INSTALL-macOS.md) to build and install it. macOS has no built-in driver for the goggles' USB network, so a separate USB network (RNDIS) bridge is also required.
+macOS support is new. See [INSTALL-macOS.md](INSTALL-macOS.md). macOS has no built-in driver for the goggles' USB network, so the macOS package includes a small USB network bridge that must run while you use the video.
 
 ## Goggles 3 USB network setup on Windows (optional)
 

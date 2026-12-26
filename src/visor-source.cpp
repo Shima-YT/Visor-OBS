@@ -20,6 +20,7 @@ extern "C" {
 }
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -42,6 +43,8 @@ inline bool connect_in_progress() { return WSAGetLastError() == WSAEWOULDBLOCK; 
 inline bool recv_would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 inline bool parse_ipv4(const char *text, in_addr *out) { return InetPtonA(AF_INET, text, out) == 1; }
 constexpr int kHevcThreads = 4;
+using StopToken = std::stop_token;
+using Worker = std::jthread;
 #else
 using SOCKET = int;
 constexpr SOCKET INVALID_SOCKET = -1;
@@ -67,6 +70,39 @@ inline bool parse_ipv4(const char *text, in_addr *out) { return inet_pton(AF_INE
 // Each extra frame thread holds back one more picture. On Apple Silicon two
 // threads decode 10-bit 1440x1080 at 60 Mbps faster than 120 fps.
 constexpr int kHevcThreads = 2;
+// Older Xcode versions do not provide std::jthread and std::stop_token.
+class StopToken {
+	std::shared_ptr<std::atomic<bool>> stopped = std::make_shared<std::atomic<bool>>(false);
+
+public:
+	bool stop_requested() const { return *stopped; }
+	void request_stop() { *stopped = true; }
+};
+class Worker {
+	StopToken token;
+	std::thread thread;
+
+public:
+	Worker() = default;
+	template<class Function>
+	explicit Worker(Function function) : thread(std::move(function), token) {}
+	Worker(Worker &&) = default;
+	Worker &operator=(Worker &&other)
+	{
+		stop();
+		token = other.token;
+		thread = std::move(other.thread);
+		return *this;
+	}
+	~Worker() { stop(); }
+	void stop()
+	{
+		// After a move, the token belongs to the other object.
+		if (!thread.joinable()) return;
+		token.request_stop();
+		thread.join();
+	}
+};
 #endif
 
 using namespace std::chrono_literals;
@@ -139,7 +175,7 @@ struct Source {
 	OverlaySettings overlays;
 	int width = 640, height = 360;
 	std::vector<uint8_t> blank;
-	std::jthread worker;
+	Worker worker;
 
 	OverlaySettings get_overlays()
 	{
@@ -192,7 +228,7 @@ struct Source {
 				read_position(3, 0, 3), read_position(4, 25, 300), obs_data_get_bool(settings, overlay_keys[i][5])};
 		}
 	}
-	void run(std::stop_token stop)
+	void run(StopToken stop)
 	{
 		if (!net_start()) return;
 		OverlayPainter painter;
@@ -385,7 +421,7 @@ void *create(obs_data_t *settings, obs_source_t *obs)
 		auto source = std::make_unique<Source>(obs);
 		source->update(settings);
 		obs_source_set_async_unbuffered(obs, true);
-		source->worker = std::jthread([ptr = source.get()](std::stop_token stop) {
+		source->worker = Worker([ptr = source.get()](StopToken stop) {
 			try { ptr->run(stop); }
 			catch (...) { obs_source_output_video(ptr->obs, nullptr); }
 		});
