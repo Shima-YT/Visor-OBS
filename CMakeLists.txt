@@ -67,7 +67,7 @@ install(DIRECTORY data/locale DESTINATION visor-obs/data)
 install(FILES README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION .)
 install(FILES "goggles 3 network setup.cmd" DESTINATION . OPTIONAL)
 install(FILES CMakeLists.txt INSTALL-macOS.md README.md LICENSE THIRD_PARTY_NOTICES.md DESTINATION source)
-install(DIRECTORY src data cmake DESTINATION source)
+install(DIRECTORY src data cmake macos DESTINATION source)
 install(FILES .internal/LICENSING.md DESTINATION source/.internal)
 
 set(CPACK_GENERATOR ZIP)
